@@ -5,7 +5,7 @@ import random
 import threading
 import urllib.parse
 import urllib.request
-from http.server import HTTPServer
+from http.server import ThreadingHTTPServer
 
 from extractors import LabelExtractor
 from generator import build_case, sample_people
@@ -71,7 +71,7 @@ def test_web_ui_end_to_end_and_escaping():
     from models import Verdict, Decision
     d = Declaration(case_id="x1", full_name="<script>alert(1)</script>", dob="2000-01-01", id_number="1" * 12)
     s.record(d, Verdict(case_id="x1", decision=Decision.REVIEW, confidence=.3, reasons=["r"], checks=[]))
-    srv = HTTPServer(("127.0.0.1", 0), make_handler(s))
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(s))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{srv.server_port}"
     page = urllib.request.urlopen(base + "/").read().decode()

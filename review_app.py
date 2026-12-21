@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import argparse
 import html
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote
 
 from store import Store
@@ -97,4 +97,4 @@ if __name__ == "__main__":
         from demo import seed_demo
         print(f"seeded {seed_demo(Store(a.db))} demo cases")
     print(f"http://127.0.0.1:{a.port}")
-    HTTPServer(("127.0.0.1", a.port), make_handler(Store(a.db))).serve_forever()
+    ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(Store(a.db))).serve_forever()
