@@ -49,9 +49,13 @@ pip install -r requirements.txt
 # offline, no API key needed (rules engine, generator, extractor retry logic, end-to-end routing)
 python test_registry.py && python test_rules.py && python test_pipeline.py
 
+# evaluation: noise-free harness check, then simulated misreads
+python eval.py --extractor label && python eval.py --extractor noisy --p 0.15
+
 # live check of the Claude extractor against ground truth
-export ANTHROPIC_API_KEY=...
+export ANTHROPIC_API_KEY=...   # or a .env file
 python smoke_claude.py
+python eval.py --extractor claude
 ```
 
 ## Status
@@ -63,6 +67,6 @@ python smoke_claude.py
 - [x] Pipeline with extraction-failure routing (`pipeline.py`)
 - [x] 28 offline tests across registry, rules and pipeline
 - [ ] Live extraction accuracy numbers (run `smoke_claude.py`, then the full eval)
-- [ ] Eval suite: 150+ cases, field accuracy, false-approval rate, review-routing rate, cost and latency
+- [x] Eval suite: 153 cases, field accuracy, false-approval / false-reject / review rates, latency (`eval.py`; cost tracking not yet)
 - [ ] Second provider (Gemini) for model comparison
 - [x] Review queue UI + hash-chained audit log (`store.py`, `review_app.py`; run `python review_app.py`)
