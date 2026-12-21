@@ -65,4 +65,4 @@ python smoke_claude.py
 - [ ] Live extraction accuracy numbers (run `smoke_claude.py`, then the full eval)
 - [ ] Eval suite: 150+ cases, field accuracy, false-approval rate, review-routing rate, cost and latency
 - [ ] Second provider (Gemini) for model comparison
-- [ ] Review queue UI + audit log
+- [x] Review queue UI + hash-chained audit log (`store.py`, `review_app.py`; run `python review_app.py`)
