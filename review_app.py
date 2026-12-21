@@ -91,6 +91,10 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--db", default="audit.db")
     ap.add_argument("--port", type=int, default=8000)
+    ap.add_argument("--demo", action="store_true", help="fill the db with synthetic cases first")
     a = ap.parse_args()
+    if a.demo:
+        from demo import seed_demo
+        print(f"seeded {seed_demo(Store(a.db))} demo cases")
     print(f"http://127.0.0.1:{a.port}")
     HTTPServer(("127.0.0.1", a.port), make_handler(Store(a.db))).serve_forever()
