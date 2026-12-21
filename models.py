@@ -82,6 +82,9 @@ class CheckResult(BaseModel):
     passed: bool
     severity: str = "hard"              # hard = can reject, soft = pushes to review
     detail: str = ""
+    fields: list[str] = Field(default_factory=list)  # extracted fields this check relied on,
+                                                     # e.g. ["id.full_name"]; used to downgrade
+                                                     # a reject to review when extraction was shaky
 
 
 class Verdict(BaseModel):
