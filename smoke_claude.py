@@ -1,6 +1,6 @@
 """Live smoke test: run the real Claude extractor on one case per scenario.
 
-    export ANTHROPIC_API_KEY=...
+    export ANTHROPIC_API_KEY=...     # or put ANTHROPIC_API_KEY=... in a .env file
     python smoke_claude.py
 
 Prints field-level extraction accuracy against the generator's ground truth and the
@@ -11,6 +11,13 @@ from __future__ import annotations
 import os
 import random
 import sys
+
+try:  # optional: load ANTHROPIC_API_KEY from a local .env file (git-ignored)
+    from dotenv import load_dotenv
+
+    load_dotenv()
+except ImportError:
+    pass
 
 from extractors import ClaudeExtractor, ExtractionError
 from generator import SCENARIOS, build_case, sample_people
@@ -24,7 +31,7 @@ CERT_FIELDS = ("full_name", "degree", "university", "graduation_year", "certific
 
 def main() -> int:
     if not os.environ.get("ANTHROPIC_API_KEY"):
-        print("Set ANTHROPIC_API_KEY first.")
+        print("Set ANTHROPIC_API_KEY first (environment variable or .env file).")
         return 1
     reg = Registry()
     reg.seed(n=50)
