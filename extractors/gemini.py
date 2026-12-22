@@ -36,17 +36,23 @@ SHAPES = {
 }
 
 
-def _http_post(url: str, key: str, body: dict, timeout: float = 90) -> dict:
+def _http_post(url: str, key: str, body: dict, timeout: float = 90, rate_retries: int = 2) -> dict:
+    """POST with a pause-and-retry on HTTP 429 (free-tier rate limits)."""
     req = urllib.request.Request(
         url, json.dumps(body).encode(),
         {"Content-Type": "application/json", "x-goog-api-key": key})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.load(r)
-    except urllib.error.HTTPError as e:
-        raise ExtractionError(f"Gemini HTTP {e.code}: {e.read().decode(errors='replace')[:300]}") from None
-    except (urllib.error.URLError, TimeoutError) as e:
-        raise ExtractionError(f"Gemini request failed: {e}") from None
+    for attempt in range(rate_retries + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code == 429 and attempt < rate_retries:
+                time.sleep(20 * (attempt + 1))
+                continue
+            raise ExtractionError(f"Gemini HTTP {e.code}: {e.read().decode(errors='replace')[:700]}") from None
+        except (urllib.error.URLError, TimeoutError) as e:
+            raise ExtractionError(f"Gemini request failed: {e}") from None
+    raise ExtractionError("Gemini rate limit: still HTTP 429 after retries")
 
 
 class GeminiExtractor:
