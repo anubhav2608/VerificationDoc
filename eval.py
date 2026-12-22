@@ -81,7 +81,9 @@ def run_eval(kind: str = "label", per_scenario: int = 17, seed: int = 11, p: flo
                    "acceptable": acceptable, "decision": v.decision.value,
                    "ok": v.decision.value in acceptable, "fraud": "approve" not in acceptable,
                    "extraction_failed": v.reasons[:1] and v.reasons[0].startswith("extraction failed"),
-                   "latency_s": round(latency, 4), "fields_right": 0, "fields_total": 0, "misses": []}
+                   "latency_s": round(latency, 4), "fields_right": 0, "fields_total": 0, "misses": [], "reason": ""}
+            if row["extraction_failed"]:
+                row["reason"] = v.reasons[0][:300]
             for fields, got, shown in ((ID_FIELDS, ex.id, label["id_shown"]),
                                        (CERT_FIELDS, ex.cert, label["cert_shown"])):
                 if got is None:        # extraction failed before this document was read
@@ -137,6 +139,12 @@ acceptable decisions: {m['acceptable_rate']:.1%}
 extraction failures : {m['extraction_failure_rate']:.1%}
 field accuracy      : {m['field_accuracy']:.1%}
 latency p50 / p95   : {m['latency_p50_s']:.2f}s / {m['latency_p95_s']:.2f}s""")
+    why = {}
+    for r in rep["rows"]:
+        if r.get("reason"):
+            why[r["reason"]] = why.get(r["reason"], 0) + 1
+    for reason, n in sorted(why.items(), key=lambda x: -x[1])[:3]:
+        print(f"\nextraction failed x{n}: {reason}")
 
 
 def main() -> int:
