@@ -5,7 +5,7 @@ one retry with the validation error fed back, then ExtractionError (-> human rev
 Uses the plain REST API through urllib, so there is no extra dependency.
 
     GEMINI_API_KEY=...  (free key from https://aistudio.google.com/apikey)
-    GEMINI_MODEL=...    (default gemini-2.5-flash)
+    GEMINI_MODEL=...    (default gemini-3.5-flash-lite)
 
 Free-tier quotas are small and change; `min_interval` spaces requests out to stay under them.
 """
@@ -53,7 +53,7 @@ class GeminiExtractor:
     def __init__(self, model: Optional[str] = None, api_key: Optional[str] = None,
                  post: Callable[[str, str, dict], dict] = _http_post,
                  max_retries: int = 1, min_interval: float = 0.0):
-        self.model = model or os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+        self.model = model or os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
         self.key = api_key or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
         if not self.key and post is _http_post:
             raise ExtractionError("Set GEMINI_API_KEY (free key at https://aistudio.google.com/apikey)")
