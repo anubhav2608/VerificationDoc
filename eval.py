@@ -81,7 +81,7 @@ def run_eval(kind: str = "label", per_scenario: int = 17, seed: int = 11, p: flo
                    "acceptable": acceptable, "decision": v.decision.value,
                    "ok": v.decision.value in acceptable, "fraud": "approve" not in acceptable,
                    "extraction_failed": v.reasons[:1] and v.reasons[0].startswith("extraction failed"),
-                   "latency_s": round(latency, 4), "fields_right": 0, "fields_total": 0, "misses": [], "reason": ""}
+                   "latency_s": round(latency, 4), "fields_right": 0, "fields_total": 0, "misses": [], "miss_detail": [], "reason": ""}
             if row["extraction_failed"]:
                 row["reason"] = v.reasons[0][:300]
             for fields, got, shown in ((ID_FIELDS, ex.id, label["id_shown"]),
@@ -94,6 +94,9 @@ def run_eval(kind: str = "label", per_scenario: int = 17, seed: int = 11, p: flo
                         row["fields_right"] += 1
                     else:
                         row["misses"].append(f)
+                        row["miss_detail"].append(
+                            f"{row['case_id']} {f}: read {getattr(got, f).value!r} "
+                            f"(conf {getattr(got, f).confidence:.2f}), document shows {shown.get(f)!r}")
             rows.append(row)
     return {"extractor": getattr(shared_extractor, "name", kind), "n": len(rows),
             "metrics": metrics(rows), "rows": rows}
@@ -139,6 +142,15 @@ acceptable decisions: {m['acceptable_rate']:.1%}
 extraction failures : {m['extraction_failure_rate']:.1%}
 field accuracy      : {m['field_accuracy']:.1%}
 latency p50 / p95   : {m['latency_p50_s']:.2f}s / {m['latency_p95_s']:.2f}s""")
+    by_field, detail = {}, []
+    for r in rep["rows"]:
+        for f in r["misses"]:
+            by_field[f] = by_field.get(f, 0) + 1
+        detail += r["miss_detail"]
+    if by_field:
+        print("\nmisread fields: " + ", ".join(f"{f} x{n}" for f, n in sorted(by_field.items(), key=lambda x: -x[1])))
+        for d in detail[:12]:
+            print("  " + d)
     why = {}
     for r in rep["rows"]:
         if r.get("reason"):

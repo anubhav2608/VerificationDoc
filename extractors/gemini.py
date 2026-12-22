@@ -37,7 +37,7 @@ SHAPES = {
 
 
 def _http_post(url: str, key: str, body: dict, timeout: float = 90, rate_retries: int = 2) -> dict:
-    """POST with a pause-and-retry on HTTP 429 (free-tier rate limits)."""
+    """POST with a pause-and-retry on HTTP 429/503 (free-tier rate limits, busy model)."""
     req = urllib.request.Request(
         url, json.dumps(body).encode(),
         {"Content-Type": "application/json", "x-goog-api-key": key})
@@ -46,7 +46,7 @@ def _http_post(url: str, key: str, body: dict, timeout: float = 90, rate_retries
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return json.load(r)
         except urllib.error.HTTPError as e:
-            if e.code == 429 and attempt < rate_retries:
+            if e.code in (429, 503) and attempt < rate_retries:
                 time.sleep(20 * (attempt + 1))
                 continue
             raise ExtractionError(f"Gemini HTTP {e.code}: {e.read().decode(errors='replace')[:700]}") from None
