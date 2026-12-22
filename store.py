@@ -84,6 +84,18 @@ class Store:
         return [self._case(r) for r in self.db.execute(
             "SELECT * FROM cases WHERE status='pending' ORDER BY created, case_id")]
 
+    def cases(self, status: Optional[str] = None) -> list[dict]:
+        q, a = "SELECT * FROM cases", ()
+        if status:
+            q, a = q + " WHERE status=?", (status,)
+        return [self._case(r) for r in self.db.execute(q + " ORDER BY created DESC, case_id", a)]
+
+    def counts(self) -> dict:
+        c = {"pending": 0, "resolved": 0, "closed": 0}
+        for r in self.db.execute("SELECT status, COUNT(*) n FROM cases GROUP BY status"):
+            c[r["status"]] = r["n"]
+        return c
+
     def get(self, case_id: str) -> Optional[dict]:
         r = self.db.execute("SELECT * FROM cases WHERE case_id=?", (case_id,)).fetchone()
         return self._case(r) if r else None
