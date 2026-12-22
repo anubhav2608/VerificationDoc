@@ -3,6 +3,7 @@
     python eval.py --extractor label            # noise-free: checks the harness itself
     python eval.py --extractor noisy --p 0.15   # simulated misreads: checks robustness
     python eval.py --extractor claude           # live; needs ANTHROPIC_API_KEY and credit
+    python eval.py --extractor gemini --per-scenario 2 --sleep 6   # free tier; needs GEMINI_API_KEY
 
 Headline metrics
   false-approval rate : fraud cases the harness approved (the number that must be 0)
@@ -140,13 +141,26 @@ latency p50 / p95   : {m['latency_p50_s']:.2f}s / {m['latency_p95_s']:.2f}s""")
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--extractor", choices=["label", "noisy", "claude"], default="label")
+    ap.add_argument("--extractor", choices=["label", "noisy", "claude", "gemini"], default="label")
     ap.add_argument("--per-scenario", type=int, default=17, help="17 x 9 scenarios = 153 cases")
     ap.add_argument("--p", type=float, default=0.1, help="misread probability for --extractor noisy")
+    ap.add_argument("--sleep", type=float, default=0.0, help="seconds between model calls (free-tier rate limits)")
     ap.add_argument("--seed", type=int, default=11)
     ap.add_argument("--out", default="eval_report.json")
     a = ap.parse_args()
     shared = None
+    if a.extractor == "gemini":
+        try:
+            from dotenv import load_dotenv
+            load_dotenv()
+        except ImportError:
+            pass
+        from extractors import GeminiExtractor
+        try:
+            shared = GeminiExtractor(min_interval=a.sleep)
+        except ExtractionError as ex:
+            print(ex)
+            return 1
     if a.extractor == "claude":
         try:
             from dotenv import load_dotenv

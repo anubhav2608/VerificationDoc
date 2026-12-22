@@ -68,5 +68,5 @@ python eval.py --extractor claude
 - [x] 28 offline tests across registry, rules and pipeline
 - [ ] Live extraction accuracy numbers (run `smoke_claude.py`, then the full eval)
 - [x] Eval suite: 153 cases, field accuracy, false-approval / false-reject / review rates, latency (`eval.py`; cost tracking not yet)
-- [ ] Second provider (Gemini) for model comparison
+- [x] Second provider: Gemini, free tier (`extractors/gemini.py`; `python eval.py --extractor gemini --per-scenario 2 --sleep 6`). Live accuracy not yet measured
 - [x] Review queue UI + hash-chained audit log (`store.py`, `review_app.py`; run `python review_app.py`)
