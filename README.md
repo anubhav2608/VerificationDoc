@@ -58,6 +58,14 @@ python smoke_claude.py
 python eval.py --extractor claude
 ```
 
+## End-to-end run
+
+```bash
+python run_flow.py                          # simulated reader, no key
+python run_flow.py --extractor gemini --n 6 --sleep 8   # free Gemini
+python review_app.py                         # open http://127.0.0.1:8000
+```
+
 ## Status
 - [x] Data models (`models.py`)
 - [x] Mock registry with Verhoeff-checksummed IDs (`registry.py`)
