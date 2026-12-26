@@ -26,6 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from extractors import ExtractionError, ExtractorUnavailable, make_extractor
+from extractors.throttle import ThrottledExtractor
 from compare import build_comparison
 from models import Declaration, Verdict
 from pipeline import extract_documents, failed_extraction_verdict
@@ -524,7 +525,8 @@ if __name__ == "__main__":
     extractor, why = None, ""
     if a.extractor != "none":
         try:
-            extractor = make_extractor(a.extractor)
+            # a busy model (503) or a free-tier quota hit (429) is retried a few times before a human is asked
+            extractor = ThrottledExtractor(make_extractor(a.extractor), retries=3, backoff=4.0)
             print(f"extractor: {extractor.name}")
         except ExtractorUnavailable as ex:
             why = str(ex)
