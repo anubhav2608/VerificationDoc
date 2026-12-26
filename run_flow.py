@@ -12,7 +12,7 @@ import argparse
 import random
 import sys
 
-from extractors import ExtractionError, LabelExtractor
+from extractors import ExtractionError, ExtractorUnavailable, LabelExtractor
 from extractors.noisy import NoisyExtractor
 from generator import SCENARIOS, build_case, sample_people
 from models import Declaration
@@ -22,21 +22,11 @@ from store import Store
 
 
 def build_extractor(kind: str, sleep: float):
-    try:
-        from dotenv import load_dotenv
-        load_dotenv()
-    except ImportError:
-        pass
-    if kind == "gemini":
-        from extractors import GeminiExtractor
-        return GeminiExtractor(min_interval=sleep)
-    if kind == "claude":
-        import os
-        if not os.environ.get("ANTHROPIC_API_KEY"):
-            raise ExtractionError("Set ANTHROPIC_API_KEY first (environment variable or .env file).")
-        from extractors import ClaudeExtractor
-        return ClaudeExtractor()
-    return None
+    if kind not in ("gemini", "claude"):
+        return None
+    from extractors import make_extractor
+    from extractors.throttle import ThrottledExtractor
+    return ThrottledExtractor(make_extractor(kind), min_interval=sleep)    # paces calls, retries 429/503
 
 
 def run_flow(store: Store, kind: str = "label", n: int = 9, p: float = 0.15, sleep: float = 0.0,
@@ -74,7 +64,7 @@ def main() -> int:
     try:
         store = Store(a.db)
         res = run_flow(store, a.extractor, a.n, a.p, a.sleep, a.seed)
-    except ExtractionError as e:
+    except (ExtractionError, ExtractorUnavailable) as e:
         print(e)
         return 1
     c = store.counts()

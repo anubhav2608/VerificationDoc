@@ -9,7 +9,6 @@ from typing import Optional
 
 from models import CertificateExtraction, CheckResult, Declaration, IDExtraction
 from registry import Registry
-from rules import Config
 
 # field -> (label, rule ids that cover it)
 FIELDS = {
@@ -36,7 +35,7 @@ def _s(v) -> Optional[str]:
 
 def build_comparison(decl: Declaration, id_ex: Optional[IDExtraction],
                      cert_ex: Optional[CertificateExtraction], registry: Registry,
-                     checks: list[CheckResult], cfg: Config = Config()) -> list[dict]:
+                     checks: list[CheckResult], min_conf: float = 0.85) -> list[dict]:
     # look records up by what the applicant declared, falling back to what was read, so the
     # Registry column shows the truth even when a number was misread from the image
     idn = decl.id_number or (id_ex.id_number.value if id_ex else None)
@@ -63,7 +62,7 @@ def build_comparison(decl: Declaration, id_ex: Optional[IDExtraction],
             if ex is not None and key in owned:
                 f = getattr(ex, key)
                 row[tag], row[f"{tag}_conf"] = _s(f.value), f.confidence
-                if f.value is not None and f.confidence < cfg.min_field_conf:
+                if f.value is not None and f.confidence < min_conf:
                     row["shaky"] = True
         rows.append(row)
     return rows

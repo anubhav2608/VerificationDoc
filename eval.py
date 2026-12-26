@@ -21,7 +21,7 @@ import statistics
 import sys
 import time
 
-from extractors import ExtractionError, LabelExtractor
+from extractors import ExtractionError, ExtractorUnavailable, LabelExtractor
 from extractors.noisy import NoisyExtractor
 from generator import SCENARIOS, build_case, sample_people
 from models import Declaration
@@ -169,30 +169,14 @@ def main() -> int:
     ap.add_argument("--out", default="eval_report.json")
     a = ap.parse_args()
     shared = None
-    if a.extractor == "gemini":
+    if a.extractor in ("gemini", "claude"):
+        from extractors import make_extractor
+        from extractors.throttle import ThrottledExtractor
         try:
-            from dotenv import load_dotenv
-            load_dotenv()
-        except ImportError:
-            pass
-        from extractors import GeminiExtractor
-        try:
-            shared = GeminiExtractor(min_interval=a.sleep)
-        except ExtractionError as ex:
+            shared = ThrottledExtractor(make_extractor(a.extractor), min_interval=a.sleep)
+        except ExtractorUnavailable as ex:
             print(ex)
             return 1
-    if a.extractor == "claude":
-        try:
-            from dotenv import load_dotenv
-            load_dotenv()
-        except ImportError:
-            pass
-        import os
-        if not os.environ.get("ANTHROPIC_API_KEY"):
-            print("Set ANTHROPIC_API_KEY first (environment variable or .env file).")
-            return 1
-        from extractors import ClaudeExtractor
-        shared = ClaudeExtractor()
     rep = run_eval(a.extractor, a.per_scenario, a.seed, a.p, shared)
     print_report(rep)
     with open(a.out, "w") as f:

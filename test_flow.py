@@ -15,7 +15,7 @@ def test_full_flow_ends_with_a_person_and_an_intact_audit_trail():
     s.resolve(pend[0]["case_id"], "tester", "approve", "looks fine")
     assert s.get(pend[0]["case_id"])["status"] == "resolved"
     assert s.verify_chain()
-    assert [e["event"] for e in s.audit_log(pend[0]["case_id"])] == ["verdict", "queued", "resolved"]
+    assert [e["event"] for e in s.audit_log(pend[0]["case_id"])] == ["extracted", "verdict", "queued", "resolved"]
 
 
 def test_noisy_flow_never_approves_fraud():

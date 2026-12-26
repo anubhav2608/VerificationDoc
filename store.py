@@ -13,16 +13,18 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Optional
 
-from models import Declaration, Decision, Verdict
+from models import CertificateExtraction, Declaration, Decision, IDExtraction, Verdict
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cases(
   case_id TEXT PRIMARY KEY, declaration TEXT NOT NULL, verdict TEXT NOT NULL,
-  status TEXT NOT NULL, final_decision TEXT, created TEXT NOT NULL, comparison TEXT NOT NULL DEFAULT '[]');
+  status TEXT NOT NULL, final_decision TEXT, created TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS audit(
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, case_id TEXT NOT NULL,
   event TEXT NOT NULL, actor TEXT NOT NULL, detail TEXT NOT NULL,
   prev_hash TEXT NOT NULL, hash TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS extractions(
+  case_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
 """
 
 
@@ -35,8 +37,6 @@ class Store:
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
-        if "comparison" not in [r[1] for r in self.db.execute("PRAGMA table_info(cases)")]:
-            self.db.execute("ALTER TABLE cases ADD COLUMN comparison TEXT NOT NULL DEFAULT '[]'")  # older audit.db
 
     # ---- audit
     def _log(self, case_id: str, event: str, actor: str, detail: dict) -> None:
@@ -65,23 +65,40 @@ class Store:
         return True
 
     # ---- cases / queue
-    def record(self, decl: Declaration, verdict: Verdict, comparison: Optional[list] = None) -> str:
+    def record(self, decl: Declaration, verdict: Verdict) -> str:
         """Store a pipeline verdict. Returns the case status: 'pending' or 'closed'."""
         pending = verdict.decision == Decision.REVIEW
         status = "pending" if pending else "closed"
         final = None if pending else verdict.decision.value
         with self.db:
             self.db.execute(
-                "INSERT OR REPLACE INTO cases(case_id,declaration,verdict,status,final_decision,created,comparison)"
-                " VALUES(?,?,?,?,?,?,?)",
+                "INSERT OR REPLACE INTO cases VALUES(?,?,?,?,?,?)",
                 (decl.case_id, decl.model_dump_json(), verdict.model_dump_json(),
-                 status, final, _now(), json.dumps(comparison or [])))
+                 status, final, _now()))
             self._log(decl.case_id, "verdict", "pipeline",
                       {"decision": verdict.decision.value, "confidence": verdict.confidence,
-                       "reasons": verdict.reasons})
+                       "reasons": verdict.reasons, "config_version": verdict.config_version})
             if pending:
                 self._log(decl.case_id, "queued", "pipeline", {})
         return status
+
+    def record_extraction(self, case_id: str, id_ex: Optional[IDExtraction],
+                          cert_ex: Optional[CertificateExtraction], meta: dict) -> None:
+        """Keep what the model read (not the images) and log who read it, with which prompt and input hashes."""
+        payload = {"id": id_ex.model_dump(mode="json") if id_ex else None,
+                   "cert": cert_ex.model_dump(mode="json") if cert_ex else None, "meta": meta}
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO extractions VALUES(?,?)", (case_id, json.dumps(payload)))
+            self._log(case_id, "extracted", str(meta.get("extractor", "unknown")), meta)
+
+    def get_extraction(self, case_id: str) -> Optional[dict]:
+        r = self.db.execute("SELECT payload FROM extractions WHERE case_id=?", (case_id,)).fetchone()
+        if r is None:
+            return None
+        p = json.loads(r["payload"])
+        return {"id": IDExtraction.model_validate(p["id"]) if p["id"] else None,
+                "cert": CertificateExtraction.model_validate(p["cert"]) if p["cert"] else None,
+                "meta": p["meta"]}
 
     def pending(self) -> list[dict]:
         return [self._case(r) for r in self.db.execute(
@@ -106,7 +123,7 @@ class Store:
     @staticmethod
     def _case(r) -> dict:
         return {"case_id": r["case_id"], "status": r["status"], "final_decision": r["final_decision"],
-                "created": r["created"], "comparison": json.loads(r["comparison"]), "declaration": json.loads(r["declaration"]),
+                "created": r["created"], "declaration": json.loads(r["declaration"]),
                 "verdict": json.loads(r["verdict"])}
 
     def resolve(self, case_id: str, reviewer: str, decision: str, note: str = "") -> None:

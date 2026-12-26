@@ -15,6 +15,10 @@ class ExtractionError(Exception):
     """The model could not produce schema-valid output within the retry budget."""
 
 
+class ExtractorUnavailable(RuntimeError):
+    """The extractor cannot start at all (e.g. no API key). Not a per-document failure."""
+
+
 class Extractor(Protocol):
     name: str            # recorded in the audit log, e.g. "claude:claude-sonnet-5-5"
     prompt_version: str  # recorded in the audit log

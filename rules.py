@@ -1,10 +1,12 @@
-"""Deterministic rules engine.
+"""Deterministic, configurable rules engine.
 
-The LLM only *extracts*. Every judgement about whether a document can be
-trusted is made here, by plain code that can be unit-tested and audited.
+The LLM only *extracts*. Every judgement about whether a document can be trusted is
+made here, by plain code that can be unit-tested and audited. WHICH checks run, their
+severity and their thresholds come from `rules.yaml` (see ruleconfig.py); HOW each
+kind of check works is fixed code below.
 
 Pipeline:  run_checks(...)  ->  list[CheckResult]
-           decide(...)      ->  Verdict (approve / reject / review)
+           decide(...)      ->  Verdict (approve / reject / review), stamped with the config version
 
 Routing logic worth knowing:
   * hard failure                      -> REJECT
@@ -16,7 +18,6 @@ Routing logic worth knowing:
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
 from datetime import date
 from difflib import SequenceMatcher
 from typing import Optional
@@ -26,15 +27,7 @@ from models import (
     IDExtraction, Verdict,
 )
 from registry import Registry, verhoeff_valid
-
-
-@dataclass
-class Config:
-    min_field_conf: float = 0.85      # below this, a field is "shaky"
-    name_match_threshold: float = 0.85
-    min_age: int = 18
-    max_age: int = 100
-    min_grad_age: int = 17            # earliest plausible graduation age
+from ruleconfig import RuleSet, RuleSpec, Thresholds, default_ruleset
 
 
 # ---------------------------------------------------------------- helpers
@@ -47,17 +40,133 @@ def name_similarity(a: str, b: str) -> float:
     return SequenceMatcher(None, normalize_name(a), normalize_name(b)).ratio()
 
 
-def _fmt(v) -> str:
-    return "missing" if v is None else str(v)
-
-
 def _same_text(a, b) -> bool:
     return normalize_name(str(a)) == normalize_name(str(b))
 
 
-def _check(rule_id, passed, detail="", severity="hard", fields=None) -> CheckResult:
-    return CheckResult(rule_id=rule_id, passed=passed, severity=severity,
-                       detail=detail, fields=fields or [])
+def _empty(v) -> bool:
+    return v is None or v == ""
+
+
+def _label(field: str) -> str:
+    doc, name = field.split(".", 1)
+    return f"{'ID' if doc == 'id' else 'certificate'} {name.replace('_', ' ')}"
+
+
+def _get(id_ex, cert_ex, field: str):
+    doc, name = field.split(".", 1)
+    ex = id_ex if doc == "id" else cert_ex
+    return None if ex is None else getattr(ex, name).value
+
+
+def _compare(kind: str, a, b, threshold: float) -> tuple[bool, str]:
+    """Return (match, extra detail for the failure message)."""
+    if kind == "exact":
+        return a == b, ""
+    if kind == "int":
+        return int(a) == int(b), ""
+    if kind == "text":
+        return _same_text(a, b), ""
+    sim = name_similarity(str(a), str(b))
+    return sim >= threshold, f" (similarity {sim:.2f})"
+
+
+# ---------------------------------------------------------------- one rule
+def _eval(spec: RuleSpec, decl: Declaration, id_ex, cert_ex, registry: Registry,
+          th: Thresholds, today: date) -> Optional[CheckResult]:
+    """Run one rule. Returns None when the rule does not apply (a field it needs is absent)."""
+    t = spec.type
+
+    def res(passed: bool, detail: str, fields: list[str]) -> CheckResult:
+        return CheckResult(rule_id=spec.id, passed=passed, severity=spec.severity,
+                           detail="" if passed else detail, fields=fields)
+
+    def lookup(key):
+        return registry.lookup_identity(key) if spec.registry == "identity" else registry.lookup_degree(key)
+
+    if t == "required_fields":
+        ok = all(not _empty(_get(id_ex, cert_ex, f)) for f in spec.fields)
+        what = "ID" if spec.fields[0].startswith("id.") else "certificate"
+        return res(ok, f"{what} is missing a required field", spec.fields)
+
+    if t == "pattern":
+        v = _get(id_ex, cert_ex, spec.field)
+        if _empty(v):
+            return None
+        return res(bool(re.fullmatch(spec.pattern, str(v))),
+                   f"{_label(spec.field)} '{v}' does not match the expected format", [spec.field])
+
+    if t == "checksum":
+        v = _get(id_ex, cert_ex, spec.field)
+        if _empty(v) or (spec.only_if_pattern and not re.fullmatch(spec.only_if_pattern, str(v))):
+            return None
+        return res(verhoeff_valid(str(v)), f"{_label(spec.field)} fails its checksum", [spec.field])
+
+    if t == "matches_declared":
+        ext, dec = _get(id_ex, cert_ex, spec.field), getattr(decl, spec.declared)
+        if _empty(ext) or _empty(dec):
+            return None
+        ok, extra = _compare(spec.compare, ext, dec, spec.threshold or th.name_match)
+        return res(ok, f"{_label(spec.field)} '{ext}' vs declared '{dec}'{extra}", [spec.field])
+
+    if t == "age_in_range":
+        dob = _get(id_ex, cert_ex, spec.field)
+        if _empty(dob):
+            return None
+        age = (today - dob).days // 365
+        ok = dob <= today and th.min_age <= age <= th.max_age
+        return res(ok, f"DOB {dob} implies age {age}", [spec.field])
+
+    if t == "graduation_plausible":
+        year = _get(id_ex, cert_ex, spec.year_field)
+        if _empty(year):
+            return None
+        ok = year <= today.year and year - decl.dob.year >= th.min_grad_age
+        return res(ok, f"graduation year {year} is implausible for DOB {decl.dob}", [spec.year_field])
+
+    if t == "number_encodes_year":
+        num, year = _get(id_ex, cert_ex, spec.number_field), _get(id_ex, cert_ex, spec.year_field)
+        if _empty(num) or _empty(year):
+            return None
+        m = re.fullmatch(spec.pattern, str(num))
+        if not m:
+            return None
+        return res(int(m.group(1)) == int(year),
+                   f"certificate number encodes {m.group(1)}, certificate says {year}",
+                   [spec.number_field, spec.year_field])
+
+    if t == "registry_exists":
+        key = _get(id_ex, cert_ex, spec.key_field)
+        if _empty(key) or (spec.key_pattern and not re.fullmatch(spec.key_pattern, str(key))):
+            return None
+        return res(lookup(key) is not None,
+                   f"{_label(spec.key_field)} {key} not found in registry", [spec.key_field])
+
+    if t == "registry_status":
+        key = _get(id_ex, cert_ex, spec.key_field)
+        rec = None if _empty(key) else lookup(key)
+        if rec is None:
+            return None                       # registry_exists reports the miss
+        return res(rec.status == spec.ok_status, f"registry status is '{rec.status}'", [spec.key_field])
+
+    if t == "registry_matches":
+        key, ext = _get(id_ex, cert_ex, spec.key_field), _get(id_ex, cert_ex, spec.field)
+        rec = None if _empty(key) else lookup(key)
+        if rec is None or _empty(ext):
+            return None
+        theirs = getattr(rec, spec.record_field)
+        ok, extra = _compare(spec.compare, ext, theirs, spec.threshold or th.name_match)
+        return res(ok, f"{_label(spec.field)} '{ext}' vs registry '{theirs}'{extra}", [spec.field])
+
+    if t == "cross_doc_match":
+        a, b = _get(id_ex, cert_ex, spec.field), _get(id_ex, cert_ex, spec.other_field)
+        if _empty(a) or _empty(b):
+            return None
+        ok, extra = _compare("name", a, b, spec.threshold or th.name_match)
+        return res(ok, f"{_label(spec.field)} '{a}' vs {_label(spec.other_field)} '{b}'{extra}",
+                   [spec.field, spec.other_field])
+
+    raise AssertionError(f"unhandled rule type {t}")      # unreachable: types are validated on load
 
 
 # ---------------------------------------------------------------- checks
@@ -66,173 +175,19 @@ def run_checks(
     id_ex: Optional[IDExtraction],
     cert_ex: Optional[CertificateExtraction],
     registry: Registry,
-    cfg: Config = Config(),
+    cfg: Optional[RuleSet] = None,
     today: Optional[date] = None,
 ) -> list[CheckResult]:
+    cfg = cfg or default_ruleset()
     today = today or date.today()
+    present = {"id": id_ex is not None, "cert": cert_ex is not None}
     out: list[CheckResult] = []
-
-    # ---------- identity document ----------
-    if id_ex is not None:
-        idn, name, dob = id_ex.id_number.value, id_ex.full_name.value, id_ex.dob.value
-
-        out.append(_check("id.present_fields", all([idn, name, dob]),
-                          "ID is missing a required field" if not all([idn, name, dob]) else "",
-                          fields=["id.id_number", "id.full_name", "id.dob"]))
-
-        if idn:
-            ok = bool(re.fullmatch(r"[2-9]\d{11}", idn))
-            out.append(_check("id.format", ok, f"'{idn}' is not a 12-digit ID" if not ok else "",
-                              fields=["id.id_number"]))
-            if ok:
-                cs = verhoeff_valid(idn)
-                out.append(_check("id.checksum", cs, "ID number fails checksum" if not cs else "",
-                                  fields=["id.id_number"]))
-            if idn != decl.id_number:
-                out.append(_check("decl.id_number", False,
-                                  f"ID shows {idn}, applicant declared {decl.id_number}",
-                                  fields=["id.id_number"]))
-            else:
-                out.append(_check("decl.id_number", True, fields=["id.id_number"]))
-
-        if dob:
-            age = (today - dob).days // 365
-            ok = dob <= today and cfg.min_age <= age <= cfg.max_age
-            out.append(_check("id.dob_plausible", ok,
-                              f"DOB {dob} implies age {age}" if not ok else "",
-                              severity="soft", fields=["id.dob"]))
-            ok = dob == decl.dob
-            out.append(_check("decl.dob", ok,
-                              f"ID shows {dob}, declared {decl.dob}" if not ok else "",
-                              fields=["id.dob"]))
-
-        if name:
-            sim = name_similarity(name, decl.full_name)
-            ok = sim >= cfg.name_match_threshold
-            out.append(_check("decl.name", ok,
-                              f"name on ID '{name}' vs declared '{decl.full_name}' (similarity {sim:.2f})" if not ok else "",
-                              fields=["id.full_name"]))
-
-        fn = id_ex.father_name.value
-        if fn and decl.father_name:
-            sim = name_similarity(fn, decl.father_name)
-            ok = sim >= cfg.name_match_threshold
-            out.append(_check("decl.father_name", ok,
-                              f"father's name '{fn}' vs declared '{decl.father_name}'" if not ok else "",
-                              severity="soft", fields=["id.father_name"]))
-
-        # ---------- registry: identity ----------
-        if idn and re.fullmatch(r"\d{12}", idn):
-            rec = registry.lookup_identity(idn)
-            if rec is None:
-                out.append(_check("registry.identity_exists", False,
-                                  f"ID {idn} not found in registry", fields=["id.id_number"]))
-            else:
-                out.append(_check("registry.identity_exists", True, fields=["id.id_number"]))
-                out.append(_check("registry.identity_active", rec.status == "active",
-                                  f"registry status is '{rec.status}'" if rec.status != "active" else "",
-                                  fields=["id.id_number"]))
-                if name:
-                    sim = name_similarity(name, rec.full_name)
-                    ok = sim >= cfg.name_match_threshold
-                    out.append(_check("registry.identity_name", ok,
-                                      f"ID name '{name}' vs registry '{rec.full_name}'" if not ok else "",
-                                      fields=["id.full_name"]))
-                if dob:
-                    ok = dob == rec.dob
-                    out.append(_check("registry.identity_dob", ok,
-                                      f"ID DOB {dob} vs registry {rec.dob}" if not ok else "",
-                                      fields=["id.dob"]))
-
-    # ---------- certificate ----------
-    if cert_ex is not None:
-        cname = cert_ex.full_name.value
-        cno = cert_ex.certificate_no.value
-        year = cert_ex.graduation_year.value
-
-        out.append(_check("cert.present_fields", all([cname, cno, year]),
-                          "certificate is missing a required field" if not all([cname, cno, year]) else "",
-                          fields=["cert.full_name", "cert.certificate_no", "cert.graduation_year"]))
-
-        if cno:
-            m = re.fullmatch(r"CERT-(\d{4})-\d{5}", cno)
-            out.append(_check("cert.number_format", bool(m),
-                              f"'{cno}' does not match the certificate number pattern" if not m else "",
-                              fields=["cert.certificate_no"]))
-            if m and year:
-                ok = int(m.group(1)) == year
-                out.append(_check("cert.number_year", ok,
-                                  f"certificate number encodes {m.group(1)}, certificate says {year}" if not ok else "",
-                                  severity="soft", fields=["cert.certificate_no", "cert.graduation_year"]))
-
-        if year:
-            ok = year <= today.year and year - decl.dob.year >= cfg.min_grad_age
-            out.append(_check("cert.year_plausible", ok,
-                              f"graduation year {year} is implausible for DOB {decl.dob}" if not ok else "",
-                              fields=["cert.graduation_year"]))
-
-        if cname:
-            sim = name_similarity(cname, decl.full_name)
-            ok = sim >= cfg.name_match_threshold
-            out.append(_check("decl.cert_name", ok,
-                              f"certificate name '{cname}' vs declared '{decl.full_name}'" if not ok else "",
-                              fields=["cert.full_name"]))
-
-        for label, extracted, declared, fkey in [
-            ("degree", cert_ex.degree.value, decl.degree, "cert.degree"),
-            ("university", cert_ex.university.value, decl.university, "cert.university"),
-        ]:
-            if declared and extracted:
-                ok = _same_text(extracted, declared)
-                out.append(_check(f"decl.{label}", ok,
-                                  f"certificate {label} '{extracted}' vs declared '{declared}'" if not ok else "",
-                                  fields=[fkey]))
-        if decl.graduation_year and year:
-            ok = year == decl.graduation_year
-            out.append(_check("decl.graduation_year", ok,
-                              f"certificate year {year} vs declared {decl.graduation_year}" if not ok else "",
-                              fields=["cert.graduation_year"]))
-        if decl.certificate_no and cno:
-            ok = cno == decl.certificate_no
-            out.append(_check("decl.certificate_no", ok,
-                              f"certificate number {cno} vs declared {decl.certificate_no}" if not ok else "",
-                              fields=["cert.certificate_no"]))
-
-        # ---------- registry: degree ----------
-        if cno:
-            rec = registry.lookup_degree(cno)
-            if rec is None:
-                out.append(_check("registry.degree_exists", False,
-                                  f"certificate {cno} not found in registry", fields=["cert.certificate_no"]))
-            else:
-                out.append(_check("registry.degree_exists", True, fields=["cert.certificate_no"]))
-                out.append(_check("registry.degree_valid", rec.status == "valid",
-                                  f"registry status is '{rec.status}'" if rec.status != "valid" else "",
-                                  fields=["cert.certificate_no"]))
-                if cname:
-                    ok = name_similarity(cname, rec.full_name) >= cfg.name_match_threshold
-                    out.append(_check("registry.degree_name", ok,
-                                      f"certificate name '{cname}' vs registry '{rec.full_name}'" if not ok else "",
-                                      fields=["cert.full_name"]))
-                if year:
-                    ok = year == rec.graduation_year
-                    out.append(_check("registry.degree_year", ok,
-                                      f"certificate year {year} vs registry {rec.graduation_year}" if not ok else "",
-                                      fields=["cert.graduation_year"]))
-                if cert_ex.university.value:
-                    ok = _same_text(cert_ex.university.value, rec.university)
-                    out.append(_check("registry.degree_university", ok,
-                                      f"certificate university '{cert_ex.university.value}' vs registry '{rec.university}'" if not ok else "",
-                                      fields=["cert.university"]))
-
-    # ---------- cross-document ----------
-    if id_ex is not None and cert_ex is not None and id_ex.full_name.value and cert_ex.full_name.value:
-        sim = name_similarity(id_ex.full_name.value, cert_ex.full_name.value)
-        ok = sim >= cfg.name_match_threshold
-        out.append(_check("xdoc.name_match", ok,
-                          f"ID name '{id_ex.full_name.value}' vs certificate name '{cert_ex.full_name.value}' (similarity {sim:.2f})" if not ok else "",
-                          fields=["id.full_name", "cert.full_name"]))
-
+    for spec in cfg.active:
+        if not all(present[d] for d in spec.docs()):
+            continue                           # the document this rule reads was not submitted
+        r = _eval(spec, decl, id_ex, cert_ex, registry, cfg.thresholds, today)
+        if r is not None:
+            out.append(r)
     return out
 
 
@@ -257,10 +212,11 @@ def decide(
     checks: list[CheckResult],
     id_ex: Optional[IDExtraction],
     cert_ex: Optional[CertificateExtraction],
-    cfg: Config = Config(),
+    cfg: Optional[RuleSet] = None,
 ) -> Verdict:
+    cfg = cfg or default_ruleset()
     conf = _field_confidences(id_ex, cert_ex)
-    shaky = {k for k, c in conf.items() if c < cfg.min_field_conf}
+    shaky = {k for k, c in conf.items() if c < cfg.thresholds.min_field_conf}
     failed = [c for c in checks if not c.passed]
 
     hard_confident, hard_shaky, soft = [], [], []
@@ -291,8 +247,8 @@ def decide(
         confidence = round(min(conf.values()), 2) if conf else 0.0
         reasons = ["all checks passed"]
 
-    return Verdict(case_id=case_id, decision=decision, confidence=confidence,
-                   reasons=reasons, checks=checks)
+    return Verdict(case_id=case_id, decision=decision, confidence=confidence, reasons=reasons,
+                   checks=checks, config_version=cfg.config_version)
 
 
 def verify(
@@ -300,8 +256,9 @@ def verify(
     id_ex: Optional[IDExtraction],
     cert_ex: Optional[CertificateExtraction],
     registry: Registry,
-    cfg: Config = Config(),
+    cfg: Optional[RuleSet] = None,
     today: Optional[date] = None,
 ) -> Verdict:
+    cfg = cfg or default_ruleset()
     checks = run_checks(decl, id_ex, cert_ex, registry, cfg, today)
     return decide(decl.case_id, checks, id_ex, cert_ex, cfg)

@@ -93,3 +93,4 @@ class Verdict(BaseModel):
     confidence: float = Field(ge=0, le=1)
     reasons: list[str]
     checks: list[CheckResult]
+    config_version: str = ""            # which rules.yaml produced this verdict (audit trail)

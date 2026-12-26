@@ -58,26 +58,14 @@ def test_resolve_flow_and_rules():
 def test_queue_shows_what_matched_and_what_did_not():
     s = Store(":memory:")
     _run(s, "tampered_dob", "t1")
-    comp = {r["field"]: r for r in s.get("t1")["comparison"]}
-    assert comp["dob"]["status"] == "mismatch" and comp["dob"]["registry"] != comp["dob"]["id"]
-    assert comp["full_name"]["status"] == "match" and comp["certificate_no"]["status"] == "match"
     srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(s))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{srv.server_port}"
     q = urllib.request.urlopen(base + "/?view=all").read().decode()
     assert "differ" in q and "Date of birth" in q
     page = urllib.request.urlopen(base + "/case/t1").read().decode()
-    assert "Read from ID" in page and "✗ differs" in page and "✓ match" in page
+    assert "Read from ID" in page and "Registry" in page and "✗ differs" in page and "✓ match" in page
     srv.shutdown()
-
-
-def test_old_database_without_comparison_column_still_opens(tmp_path=None):
-    import sqlite3, tempfile, os
-    f = os.path.join(tempfile.mkdtemp(), "old.db")
-    db = sqlite3.connect(f)
-    db.executescript("CREATE TABLE cases(case_id TEXT PRIMARY KEY, declaration TEXT, verdict TEXT, status TEXT, final_decision TEXT, created TEXT);")
-    db.commit(); db.close()
-    assert Store(f).cases() == []
 
 
 def test_audit_chain_detects_tampering():
