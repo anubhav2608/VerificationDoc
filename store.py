@@ -13,7 +13,7 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Optional
 
-from models import Declaration, Decision, Verdict
+from models import CertificateExtraction, Declaration, Decision, IDExtraction, Verdict
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cases(
@@ -23,6 +23,8 @@ CREATE TABLE IF NOT EXISTS audit(
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, case_id TEXT NOT NULL,
   event TEXT NOT NULL, actor TEXT NOT NULL, detail TEXT NOT NULL,
   prev_hash TEXT NOT NULL, hash TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS extractions(
+  case_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
 """
 
 
@@ -75,10 +77,28 @@ class Store:
                  status, final, _now()))
             self._log(decl.case_id, "verdict", "pipeline",
                       {"decision": verdict.decision.value, "confidence": verdict.confidence,
-                       "reasons": verdict.reasons})
+                       "reasons": verdict.reasons, "config_version": verdict.config_version})
             if pending:
                 self._log(decl.case_id, "queued", "pipeline", {})
         return status
+
+    def record_extraction(self, case_id: str, id_ex: Optional[IDExtraction],
+                          cert_ex: Optional[CertificateExtraction], meta: dict) -> None:
+        """Keep what the model read (not the images) and log who read it, with which prompt and input hashes."""
+        payload = {"id": id_ex.model_dump(mode="json") if id_ex else None,
+                   "cert": cert_ex.model_dump(mode="json") if cert_ex else None, "meta": meta}
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO extractions VALUES(?,?)", (case_id, json.dumps(payload)))
+            self._log(case_id, "extracted", str(meta.get("extractor", "unknown")), meta)
+
+    def get_extraction(self, case_id: str) -> Optional[dict]:
+        r = self.db.execute("SELECT payload FROM extractions WHERE case_id=?", (case_id,)).fetchone()
+        if r is None:
+            return None
+        p = json.loads(r["payload"])
+        return {"id": IDExtraction.model_validate(p["id"]) if p["id"] else None,
+                "cert": CertificateExtraction.model_validate(p["cert"]) if p["cert"] else None,
+                "meta": p["meta"]}
 
     def pending(self) -> list[dict]:
         return [self._case(r) for r in self.db.execute(

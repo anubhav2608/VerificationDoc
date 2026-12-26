@@ -60,7 +60,7 @@ DEGREES = ["B.E. Electronics", "B.Com", "MBA Marketing", "B.Sc Computer Science"
 
 class Registry:
     def __init__(self, db_path: str = ":memory:"):
-        self.db = sqlite3.connect(db_path)
+        self.db = sqlite3.connect(db_path, check_same_thread=False)  # read-only after seed(); the web UI serves from many threads
         self.db.row_factory = sqlite3.Row
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS identity (

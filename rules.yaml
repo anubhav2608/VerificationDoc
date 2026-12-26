@@ -1,0 +1,215 @@
+# Business rules for document verification.
+#
+# Edit this file to tune the harness; `python ruledocs.py` regenerates RULES.md from it.
+# Rules are assembled from a fixed set of building blocks (see ruleconfig.RULE_TYPES).
+# The file is validated on load: unknown fields, bad regexes, out-of-range thresholds and
+# attempts to disable or soften a protected rule are rejected with an error.
+#
+# severity: hard -> a failure on a confidently-read field REJECTS the case
+#           soft -> a failure sends the case to a human reviewer
+# Document fields are written id.<field> / cert.<field>; `declared` names a declaration field.
+
+name: default
+version: 1
+
+thresholds:
+  min_field_conf: 0.85     # a field the model read below this confidence is "shaky" -> human review
+  name_match: 0.85         # similarity (0-1) at which two names count as the same person
+  min_age: 18
+  max_age: 100
+  min_grad_age: 17         # earliest plausible age at graduation
+
+rules:
+  # ------------------------------------------------------------ identity document
+  - id: id.present_fields
+    type: required_fields
+    description: The ID shows an ID number, a name and a date of birth.
+    fields: [id.id_number, id.full_name, id.dob]
+
+  - id: id.format
+    type: pattern
+    description: The ID number is 12 digits and does not start with 0 or 1.
+    field: id.id_number
+    pattern: '[2-9]\d{11}'
+
+  - id: id.checksum
+    type: checksum
+    description: The ID number passes its Verhoeff checksum, which catches single-digit tampering and typos.
+    field: id.id_number
+    only_if_pattern: '[2-9]\d{11}'
+
+  - id: id.dob_plausible
+    type: age_in_range
+    description: The date of birth is not in the future and implies an age within the allowed range.
+    severity: soft
+    field: id.dob
+
+  - id: decl.id_number
+    type: matches_declared
+    description: The ID number on the document equals the one the applicant declared.
+    field: id.id_number
+    declared: id_number
+    compare: exact
+
+  - id: decl.dob
+    type: matches_declared
+    description: The date of birth on the document equals the one the applicant declared.
+    field: id.dob
+    declared: dob
+    compare: exact
+
+  - id: decl.name
+    type: matches_declared
+    description: The name on the ID matches the declared name (word order and punctuation ignored).
+    field: id.full_name
+    declared: full_name
+    compare: name
+
+  - id: decl.father_name
+    type: matches_declared
+    description: The father's name on the ID matches the declared one. Soft, because this field is often misread.
+    severity: soft
+    field: id.father_name
+    declared: father_name
+    compare: name
+
+  # ------------------------------------------------------------ registry: identity
+  - id: registry.identity_exists
+    type: registry_exists
+    description: The ID number exists in the identity registry.
+    registry: identity
+    key_field: id.id_number
+    key_pattern: '\d{12}'
+
+  - id: registry.identity_active
+    type: registry_status
+    description: The registry record for the ID is active (not revoked).
+    registry: identity
+    key_field: id.id_number
+    ok_status: active
+
+  - id: registry.identity_name
+    type: registry_matches
+    description: The name on the ID matches the registry record.
+    registry: identity
+    key_field: id.id_number
+    field: id.full_name
+    record_field: full_name
+    compare: name
+
+  - id: registry.identity_dob
+    type: registry_matches
+    description: The date of birth on the ID matches the registry record.
+    registry: identity
+    key_field: id.id_number
+    field: id.dob
+    record_field: dob
+    compare: exact
+
+  # ------------------------------------------------------------ certificate
+  - id: cert.present_fields
+    type: required_fields
+    description: The certificate shows a name, a certificate number and a graduation year.
+    fields: [cert.full_name, cert.certificate_no, cert.graduation_year]
+
+  - id: cert.number_format
+    type: pattern
+    description: The certificate number looks like CERT-YYYY-NNNNN.
+    field: cert.certificate_no
+    pattern: 'CERT-\d{4}-\d{5}'
+
+  - id: cert.number_year
+    type: number_encodes_year
+    description: The year inside the certificate number equals the printed graduation year.
+    severity: soft
+    number_field: cert.certificate_no
+    year_field: cert.graduation_year
+    pattern: 'CERT-(\d{4})-\d{5}'
+
+  - id: cert.year_plausible
+    type: graduation_plausible
+    description: The graduation year is not in the future and falls at a plausible age after birth.
+    year_field: cert.graduation_year
+
+  - id: decl.cert_name
+    type: matches_declared
+    description: The name on the certificate matches the declared name.
+    field: cert.full_name
+    declared: full_name
+    compare: name
+
+  - id: decl.degree
+    type: matches_declared
+    description: The degree on the certificate matches the declared degree.
+    field: cert.degree
+    declared: degree
+    compare: text
+
+  - id: decl.university
+    type: matches_declared
+    description: The university on the certificate matches the declared university.
+    field: cert.university
+    declared: university
+    compare: text
+
+  - id: decl.graduation_year
+    type: matches_declared
+    description: The graduation year on the certificate matches the declared year.
+    field: cert.graduation_year
+    declared: graduation_year
+    compare: int
+
+  - id: decl.certificate_no
+    type: matches_declared
+    description: The certificate number matches the declared number.
+    field: cert.certificate_no
+    declared: certificate_no
+    compare: exact
+
+  # ------------------------------------------------------------ registry: degree
+  - id: registry.degree_exists
+    type: registry_exists
+    description: The certificate number exists in the university registry.
+    registry: degree
+    key_field: cert.certificate_no
+
+  - id: registry.degree_valid
+    type: registry_status
+    description: The registry record for the certificate is valid (not revoked).
+    registry: degree
+    key_field: cert.certificate_no
+    ok_status: valid
+
+  - id: registry.degree_name
+    type: registry_matches
+    description: The name on the certificate matches the registry record.
+    registry: degree
+    key_field: cert.certificate_no
+    field: cert.full_name
+    record_field: full_name
+    compare: name
+
+  - id: registry.degree_year
+    type: registry_matches
+    description: The graduation year on the certificate matches the registry record.
+    registry: degree
+    key_field: cert.certificate_no
+    field: cert.graduation_year
+    record_field: graduation_year
+    compare: int
+
+  - id: registry.degree_university
+    type: registry_matches
+    description: The university on the certificate matches the registry record.
+    registry: degree
+    key_field: cert.certificate_no
+    field: cert.university
+    record_field: university
+    compare: text
+
+  # ------------------------------------------------------------ across documents
+  - id: xdoc.name_match
+    type: cross_doc_match
+    description: The name on the ID matches the name on the certificate.
+    field: id.full_name
+    other_field: cert.full_name
