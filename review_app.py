@@ -74,6 +74,43 @@ def badge(text: str) -> str:
     return f'<span class="badge {e(text)}">{e(text)}</span>'
 
 
+def match_summary(comp: list) -> str:
+    if not comp:
+        return '<span class=mute>—</span>'
+    bad = [r["label"] for r in comp if r["status"] == "mismatch"]
+    ok = sum(r["status"] == "match" for r in comp)
+    shaky = [r["label"] for r in comp if r["shaky"] and r["status"] != "mismatch"]
+    out = f'<span class="badge pass">{ok} match</span> '
+    if bad:
+        out += f'<span class="badge fail">{len(bad)} differ</span><div class=why>{e(", ".join(bad))}</div>'
+    if shaky:
+        out += f'<div class=why>unsure read: {e(", ".join(shaky))}</div>'
+    return out
+
+
+def cell(val, conf=None) -> str:
+    if val is None:
+        return '<span class=mute>—</span>'
+    c = f' <span class=mute>({conf:.0%})</span>' if conf is not None else ""
+    return f"{e(val)}{c}"
+
+
+def comparison_table(comp: list) -> str:
+    if not comp:
+        return '<div class=empty>No comparison available (extraction failed or older case).</div>'
+    mark = {"match": '<span class="badge pass">✓ match</span>', "mismatch": '<span class="badge fail">✗ differs</span>',
+            "unchecked": '<span class="badge closed">not checked</span>'}
+    rows = ""
+    for r in comp:
+        why = f'<div class=why>failed: {e(", ".join(r["failed"]))}</div>' if r["failed"] else ""
+        shaky = ' <span class="badge review">low confidence</span>' if r["shaky"] else ""
+        rows += (f'<tr><td><b>{e(r["label"])}</b></td><td>{cell(r["declared"])}</td>'
+                 f'<td>{cell(r["id"], r["id_conf"])}</td><td>{cell(r["cert"], r["cert_conf"])}</td>'
+                 f'<td>{cell(r["registry"])}</td><td>{mark[r["status"]]}{shaky}{why}</td></tr>')
+    return (f'<table><thead><tr><th>Field<th>Declared<th>Read from ID<th>Read from certificate<th>Registry<th>Result</tr></thead>'
+            f'<tbody>{rows}</tbody></table>')
+
+
 def make_handler(store: Store):
     class H(BaseHTTPRequestHandler):
         def _send(self, body: str, code: int = 200, active: str = ""):
@@ -96,8 +133,8 @@ def make_handler(store: Store):
                 f'<tr><td><a href="/case/{e(c["case_id"])}"><b>{e(c["case_id"])}</b></a></td>'
                 f'<td>{e(c["declaration"]["full_name"])}</td>'
                 f'<td>{badge(c["verdict"]["decision"])}</td><td>{badge(c["status"])}</td>'
-                f'<td class=why>{e("; ".join(c["verdict"]["reasons"])[:160])}</td></tr>' for c in cases)
-            table = (f'<table><thead><tr><th>Case<th>Applicant<th>Model verdict<th>Status<th>Why</tr></thead>'
+                f'<td>{match_summary(c["comparison"])}</td><td class=why>{e("; ".join(c["verdict"]["reasons"])[:160])}</td></tr>' for c in cases)
+            table = (f'<table><thead><tr><th>Case<th>Applicant<th>Model verdict<th>Status<th>Fields<th>Why</tr></thead>'
                      f'<tbody>{rows}</tbody></table>' if cases else
                      '<div class=empty>Nothing here. Run <code>python review_app.py --demo</code> to load sample cases.</div>')
             tabs = (f'<div class=tabs><a href="/?view=pending"{" class=on" if view == "pending" else ""}>Needs review</a>'
@@ -134,6 +171,8 @@ def make_handler(store: Store):
                 f'<div class=meter><div style="width:{v["confidence"] * 100:.0f}%"></div></div>'
                 f'<span class=mute>confidence {v["confidence"]:.0%}</span><ul class=reasons>{reasons}</ul></div>'
                 f'<div class=card>{action}</div></div>'
+                f'<div class="card flush"><div style="padding:16px 18px 0"><h2>What matched and what didn\'t</h2></div>'
+                f'{comparison_table(c["comparison"])}</div>'
                 f'<div class=card><h2>Declaration</h2><dl>{decl}</dl></div>'
                 f'<div class="card flush"><table><thead><tr><th>Rule<th>Result<th>Severity<th>Detail</tr></thead>'
                 f'<tbody>{checks}</tbody></table></div>', code, "queue")

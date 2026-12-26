@@ -18,7 +18,7 @@ from models import Declaration, Decision, Verdict
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cases(
   case_id TEXT PRIMARY KEY, declaration TEXT NOT NULL, verdict TEXT NOT NULL,
-  status TEXT NOT NULL, final_decision TEXT, created TEXT NOT NULL);
+  status TEXT NOT NULL, final_decision TEXT, created TEXT NOT NULL, comparison TEXT NOT NULL DEFAULT '[]');
 CREATE TABLE IF NOT EXISTS audit(
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, case_id TEXT NOT NULL,
   event TEXT NOT NULL, actor TEXT NOT NULL, detail TEXT NOT NULL,
@@ -35,6 +35,8 @@ class Store:
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        if "comparison" not in [r[1] for r in self.db.execute("PRAGMA table_info(cases)")]:
+            self.db.execute("ALTER TABLE cases ADD COLUMN comparison TEXT NOT NULL DEFAULT '[]'")  # older audit.db
 
     # ---- audit
     def _log(self, case_id: str, event: str, actor: str, detail: dict) -> None:
@@ -63,16 +65,17 @@ class Store:
         return True
 
     # ---- cases / queue
-    def record(self, decl: Declaration, verdict: Verdict) -> str:
+    def record(self, decl: Declaration, verdict: Verdict, comparison: Optional[list] = None) -> str:
         """Store a pipeline verdict. Returns the case status: 'pending' or 'closed'."""
         pending = verdict.decision == Decision.REVIEW
         status = "pending" if pending else "closed"
         final = None if pending else verdict.decision.value
         with self.db:
             self.db.execute(
-                "INSERT OR REPLACE INTO cases VALUES(?,?,?,?,?,?)",
+                "INSERT OR REPLACE INTO cases(case_id,declaration,verdict,status,final_decision,created,comparison)"
+                " VALUES(?,?,?,?,?,?,?)",
                 (decl.case_id, decl.model_dump_json(), verdict.model_dump_json(),
-                 status, final, _now()))
+                 status, final, _now(), json.dumps(comparison or [])))
             self._log(decl.case_id, "verdict", "pipeline",
                       {"decision": verdict.decision.value, "confidence": verdict.confidence,
                        "reasons": verdict.reasons})
@@ -103,7 +106,7 @@ class Store:
     @staticmethod
     def _case(r) -> dict:
         return {"case_id": r["case_id"], "status": r["status"], "final_decision": r["final_decision"],
-                "created": r["created"], "declaration": json.loads(r["declaration"]),
+                "created": r["created"], "comparison": json.loads(r["comparison"]), "declaration": json.loads(r["declaration"]),
                 "verdict": json.loads(r["verdict"])}
 
     def resolve(self, case_id: str, reviewer: str, decision: str, note: str = "") -> None:
