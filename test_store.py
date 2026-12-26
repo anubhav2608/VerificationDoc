@@ -68,6 +68,17 @@ def test_queue_shows_what_matched_and_what_did_not():
     srv.shutdown()
 
 
+def test_database_from_an_older_version_with_an_extra_column_still_works():
+    import os, sqlite3, tempfile
+    f = os.path.join(tempfile.mkdtemp(), "old.db")
+    db = sqlite3.connect(f)
+    db.executescript("CREATE TABLE cases(case_id TEXT PRIMARY KEY, declaration TEXT NOT NULL, verdict TEXT NOT NULL,"
+                     " status TEXT NOT NULL, final_decision TEXT, created TEXT NOT NULL, comparison TEXT NOT NULL DEFAULT '[]');")
+    db.commit(); db.close()
+    s = Store(f); _queued(s)
+    assert [c["case_id"] for c in s.pending()] == ["r1"]
+
+
 def test_audit_chain_detects_tampering():
     s = Store(":memory:"); _queued(s)
     s.resolve("r1", "bob", "approve")

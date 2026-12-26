@@ -72,7 +72,8 @@ class Store:
         final = None if pending else verdict.decision.value
         with self.db:
             self.db.execute(
-                "INSERT OR REPLACE INTO cases VALUES(?,?,?,?,?,?)",
+                "INSERT OR REPLACE INTO cases(case_id,declaration,verdict,status,final_decision,created)"
+                " VALUES(?,?,?,?,?,?)",
                 (decl.case_id, decl.model_dump_json(), verdict.model_dump_json(),
                  status, final, _now()))
             self._log(decl.case_id, "verdict", "pipeline",
