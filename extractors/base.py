@@ -26,3 +26,18 @@ class Extractor(Protocol):
     def extract_id(self, image: bytes, media_type: str = "image/png") -> IDExtraction: ...
 
     def extract_certificate(self, image: bytes, media_type: str = "image/png") -> CertificateExtraction: ...
+
+
+_SECRET = None
+
+
+def redact(text: str) -> str:
+    """Scrub anything that looks like an API key (and the configured keys) from text that may be shown or logged."""
+    import os
+    import re
+    t = str(text)
+    for var in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "ANTHROPIC_API_KEY"):
+        v = os.environ.get(var)
+        if v and len(v) >= 8:
+            t = t.replace(v, "[redacted]")
+    return re.sub(r"(sk-ant-[A-Za-z0-9_\-]{8,}|AIza[0-9A-Za-z_\-]{20,}|(?i:key=)[^&\s'\"]{8,})", "[redacted]", t)

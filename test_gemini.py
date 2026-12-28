@@ -152,6 +152,17 @@ def test_extraction_failure_goes_to_review():
     assert v.decision == Decision.REVIEW and "extraction failed" in v.reasons[0]
 
 
+def test_api_errors_never_leak_the_key():
+    import os
+    from extractors.base import redact
+    os.environ["GEMINI_API_KEY"] = "AIzaSyFAKEFAKEFAKEFAKEFAKEFAKE12345"
+    try:
+        s = redact("403 for https://x/v1/models?key=AIzaSyFAKEFAKEFAKEFAKEFAKEFAKE12345&alt=json sk-ant-api03-abcdefghijklmnop")
+        assert "AIza" not in s and "sk-ant" not in s and "key=AIza" not in s, s
+    finally:
+        os.environ.pop("GEMINI_API_KEY")
+
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     failures = 0

@@ -19,7 +19,7 @@ from typing import Optional, Type
 
 from pydantic import BaseModel, ValidationError
 
-from extractors.base import ExtractionError, ExtractorUnavailable
+from extractors.base import ExtractionError, ExtractorUnavailable, redact
 from models import CertificateExtraction, IDExtraction
 
 PROMPT_VERSION = "gemini-extract-v1"
@@ -103,7 +103,7 @@ class GeminiExtractor:
             try:
                 resp = self.client.models.generate_content(model=self.model, contents=contents, config=config)
             except Exception as e:             # network, auth, quota, safety block: all go to a human
-                raise ExtractionError(f"Gemini API error: {type(e).__name__}: {e}") from e
+                raise ExtractionError(f"Gemini API error: {type(e).__name__}: {redact(e)}") from None
             self._count(resp)
             try:
                 raw = resp.text
